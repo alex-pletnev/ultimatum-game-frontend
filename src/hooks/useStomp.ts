@@ -1,46 +1,62 @@
+// src/hooks/useStomp.ts
 import { Client, IMessage } from '@stomp/stompjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getToken } from '@/services/tokenService';
 
 /**
- * Custom hook that wraps @stomp/stompjs with auto-reconnect and simple subscribe/send helpers.
- * Includes CSRF and JWT in the CONNECT frame headers, and adds CSRF/JWT on SUBSCRIBE and SEND frames.
- * Usage:
- *   const { connected, subscribe, send } = useStomp('ws://localhost:8080/api/v1/ws');
+ * Обёртка над STOMP c:
+ *  • авто-reconnect’ом
+ *  • CSRF + JWT в query-параметре и заголовках
+ *  • *connectDelayMs* — задержка перед первым CONNECT (по-умолчанию 3000 мс)
  */
-export const useStomp = (url: string) => {
+export const useStomp = (wsEndpoint: string, connectDelayMs = 3000) => {
   const clientRef = useRef<Client | null>(null);
   const [connected, setConnected] = useState(false);
-  const [csrf, setCsrf] = useState<{ token: string; headerName: string } | null>(null);
+  const [csrf, setCsrf] = useState<{
+    token: string;
+    headerName: string;
+    parameterName: string;
+  } | null>(null);
 
-  // Fetch CSRF token on mount
-  useEffect(() => {
+  /* ---------- CSRF ---------- */
+  const fetchCsrf = useCallback(() => {
     fetch('http://localhost:8080/api/v1/csrf', {
       method: 'GET',
       credentials: 'include',
+      headers: { Accept: 'application/json' },
     })
-      .then((res) => res.json())
-      .then((data: { token: string; headerName: string }) => {
-        setCsrf({ token: data.token, headerName: data.headerName });
+      .then((r) => {
+        if (!r.ok) throw new Error(`CSRF fetch failed: ${r.status}`);
+        return r.json();
       })
+      .then(
+        (d: { token: string; headerName: string; parameterName: string }) =>
+          setCsrf(d),
+      )
       .catch((err) => console.error('[STOMP] CSRF fetch error', err));
   }, []);
 
-  // Initialize STOMP client once we have CSRF
+  /* первичное получение CSRF */
+  useEffect(() => {
+    fetchCsrf();
+  }, [fetchCsrf]);
+
+  /* ---------- создание STOMP-клиента ---------- */
   useEffect(() => {
     if (!csrf) return;
 
-    const token = getToken();
-    const connectHeaders: Record<string, string> = {};
-    // CSRF header in CONNECT frame
-    connectHeaders[csrf.headerName] = csrf.token;
-    // Authorization header
-    if (token) {
-      connectHeaders.Authorization = `Bearer ${token}`;
-    }
+    const jwt = getToken();
+    const connectHeaders: Record<string, string> = {
+      [csrf.headerName]: csrf.token,
+    };
+    if (jwt) connectHeaders.Authorization = `Bearer ${jwt}`;
+
+    const brokerURL = `${wsEndpoint}?${encodeURIComponent(
+      csrf.parameterName,
+    )}=${encodeURIComponent(csrf.token)}`;
 
     const client = new Client({
-      brokerURL: url,
+      brokerURL,
       reconnectDelay: 5000,
       heartbeatIncoming: 20000,
       heartbeatOutgoing: 20000,
@@ -48,27 +64,44 @@ export const useStomp = (url: string) => {
     });
 
     client.onConnect = () => setConnected(true);
-    client.onDisconnect = () => setConnected(false);
-    client.onStompError = (frame) => console.error('[STOMP] error', frame);
+    client.onDisconnect = () => {
+      setConnected(false);
+      fetchCsrf(); // refresh
+    };
+    client.onWebSocketError = () => {
+      setConnected(false);
+      fetchCsrf();
+    };
+    client.onStompError = (frame) => {
+      console.error('[STOMP] error', frame);
+      setConnected(false);
+      fetchCsrf();
+    };
 
-    client.activate();
+    /* ───── задержка перед первым CONNECT ───── */
+    const timer = setTimeout(() => client.activate(), connectDelayMs);
+
+    // client.activate();
     clientRef.current = client;
 
     return () => {
+      clearTimeout(timer);
       client.deactivate();
       clientRef.current = null;
     };
-  }, [url, csrf]);
+  }, [wsEndpoint, csrf, fetchCsrf, connectDelayMs]);
 
+  /* ---------- helpers ---------- */
   const subscribe = useCallback(
-    (destination: string, callback: (msg: IMessage) => void) => {
+    (destination: string, cb: (m: IMessage) => void) => {
       if (!clientRef.current || !connected || !csrf) return () => {};
-      const token = getToken();
-      const headers: Record<string, string> = {};
-      headers[csrf.headerName] = csrf.token;
-      if (token) headers.Authorization = `Bearer ${token}`;
+      const jwt = getToken();
+      const headers: Record<string, string> = {
+        [csrf.headerName]: csrf.token,
+      };
+      if (jwt) headers.Authorization = `Bearer ${jwt}`;
 
-      const sub = clientRef.current.subscribe(destination, callback, headers);
+      const sub = clientRef.current.subscribe(destination, cb, headers);
       return () => sub.unsubscribe();
     },
     [connected, csrf],
@@ -77,10 +110,11 @@ export const useStomp = (url: string) => {
   const send = useCallback(
     (destination: string, body?: string) => {
       if (!clientRef.current || !csrf) return;
-      const token = getToken();
-      const headers: Record<string, string> = {};
-      headers[csrf.headerName] = csrf.token;
-      if (token) headers.Authorization = `Bearer ${token}`;
+      const jwt = getToken();
+      const headers: Record<string, string> = {
+        [csrf.headerName]: csrf.token,
+      };
+      if (jwt) headers.Authorization = `Bearer ${jwt}`;
 
       clientRef.current.publish({ destination, body, headers });
     },
