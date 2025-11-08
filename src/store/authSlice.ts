@@ -1,3 +1,4 @@
+// src/store/authSlise.ts
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import {
   getToken,

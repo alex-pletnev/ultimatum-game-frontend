@@ -67,6 +67,65 @@ export interface SessionWithTeamsAndMembersResponse {
   observers: UserResponse[];
 }
 
+export interface RoundResponse {
+  id: string; // UUID
+  roundNumber: number;
+  roundPhase: RoundPhase;
+  offers: OfferPrewResponse[];
+  decisions: DecisionPrewResponse[];
+  session: SessionPrewResponse;
+}
+
+export interface OfferCreatedResponse {
+  id: string; // UUID
+  round: RoundPrewResponse;
+  proposer: UserResponse;
+  responder: UserResponse | null;
+  offerValue: number;
+  createdAt: string; // ISO date
+}
+
+export interface DecisionMadeResponse {
+  id: string; // UUID
+  round: RoundPrewResponse;
+  responder: UserResponse;
+  offer: OfferCreatedResponse;
+  decision: boolean;
+  createdAt: string; // ISO date
+}
+
+export interface OfferPrewResponse {
+  id?: string; // UUID
+  proposer?: UserResponse;
+  responder?: UserResponse;
+  offerValue?: number;
+  createdAt: string; // ISO date
+}
+
+export interface DecisionPrewResponse {
+  id?: string; // UUID
+  responder?: UserResponse;
+  offer?: OfferPrewResponse;
+  decision?: boolean;
+  createdAt: string; // ISO date
+}
+
+export interface SessionPrewResponse {
+  id: string; // UUID
+  displayName: string;
+  state: SessionState;
+  createdAt: string; // ISO date
+  admin: UserResponse;
+  openToConnect: boolean;
+  config: SessionConfigResponse;
+}
+
+export interface RoundPrewResponse {
+  id: string; // UUID
+  roundNumber: number;
+  roundPhase: RoundPhase;
+}
+
 /**
  * API slice dedicated to session creation (admin only)
  */
